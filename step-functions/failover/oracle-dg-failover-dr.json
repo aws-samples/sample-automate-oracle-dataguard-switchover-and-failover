@@ -1,0 +1,225 @@
+{
+  "Comment": "Oracle Data Guard Failover Automation - Emergency failover when primary is unavailable",
+  "StartAt": "RunFailoverPreChecks",
+  "States": {
+
+    "RunFailoverPreChecks": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${FailoverPreChecksLambdaArn}",
+        "Payload": {
+          "operation": "failover_prechecks_only",
+          "config.$": "$.config"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status",
+        "summary.$": "$.Payload.summary",
+        "prechecks.$": "$.Payload.prechecks",
+        "scn_data.$": "$.Payload.scn_data",
+        "resolved_config.$": "$.Payload.resolved_config"
+      },
+      "ResultPath": "$.precheck_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "NotifyFailoverError"
+        }
+      ],
+      "Next": "EnrichConfigWithHostnames"
+    },
+
+    "EnrichConfigWithHostnames": {
+      "Type": "Pass",
+      "Parameters": {
+        "operation.$": "$.operation",
+        "config": {
+          "primary_server.$": "$.config.primary_server",
+          "standby_server.$": "$.config.standby_server",
+          "source_region.$": "$.config.source_region",
+          "target_region.$": "$.config.target_region",
+          "oracle_home.$": "$.config.oracle_home",
+          "oracle_sid.$": "$.config.oracle_sid",
+          "standby_oracle_sid.$": "$.config.standby_oracle_sid",
+          "primary_db_unique_name.$": "$.config.primary_db_unique_name",
+          "standby_db_unique_name.$": "$.config.standby_db_unique_name",
+          "oracle_config_secret_name.$": "$.config.oracle_config_secret_name",
+          "customer_name.$": "$.config.customer_name",
+          "business_unit.$": "$.config.business_unit",
+          "primary_hostname.$": "$.precheck_results.resolved_config.primary_hostname",
+          "primary_ip.$": "$.precheck_results.resolved_config.primary_ip",
+          "standby_hostname.$": "$.precheck_results.resolved_config.standby_hostname",
+          "standby_ip.$": "$.precheck_results.resolved_config.standby_ip"
+        },
+        "precheck_results.$": "$.precheck_results"
+      },
+      "Next": "EvaluateFailoverPreChecks"
+    },
+
+    "EvaluateFailoverPreChecks": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.precheck_results.status",
+          "StringEquals": "PASSED",
+          "Next": "NotifyFailoverPreCheckPassed"
+        }
+      ],
+      "Default": "NotifyFailoverPreCheckFailed"
+    },
+
+    "NotifyFailoverPreCheckPassed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_success",
+          "type": "failover_pre_checks",
+          "config.$": "$.config",
+          "validation": {
+            "summary.$": "$.precheck_results.summary",
+            "checks.$": "$.precheck_results.prechecks.checks",
+            "scn_data.$": "$.precheck_results.scn_data"
+          }
+        }
+      },
+      "ResultPath": "$.precheck_notification",
+      "Next": "ExecuteFailover"
+    },
+
+    "NotifyFailoverPreCheckFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "failover",
+          "stage": "failover_pre_checks",
+          "config.$": "$.config",
+          "details": {
+            "summary.$": "$.precheck_results.summary",
+            "checks.$": "$.precheck_results.prechecks.checks",
+            "scn_data.$": "$.precheck_results.scn_data"
+          }
+        }
+      },
+      "ResultPath": "$.precheck_notification",
+      "Next": "FailEnd"
+    },
+
+    "ExecuteFailover": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${FailoverPreChecksLambdaArn}",
+        "Payload": {
+          "operation": "failover",
+          "config.$": "$.config",
+          "execution_id.$": "$$.Execution.Name"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status",
+        "summary.$": "$.Payload.summary",
+        "failover.$": "$.Payload.failover",
+        "scn_data.$": "$.Payload.scn_data"
+      },
+      "ResultPath": "$.failover_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "NotifyFailoverError"
+        }
+      ],
+      "TimeoutSeconds": 900,
+      "Next": "EvaluateFailoverResult"
+    },
+
+    "EvaluateFailoverResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.failover_results.status",
+          "StringEquals": "SUCCESS",
+          "Next": "NotifyFailoverSuccess"
+        }
+      ],
+      "Default": "NotifyFailoverFailed"
+    },
+
+    "NotifyFailoverSuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_success",
+          "type": "failover",
+          "config.$": "$.config",
+          "validation": {
+            "summary.$": "$.failover_results.summary",
+            "scn_data.$": "$.failover_results.scn_data",
+            "failover_steps.$": "$.failover_results.failover.steps"
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "SuccessEnd"
+    },
+
+    "NotifyFailoverFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "failover",
+          "stage": "failover_execution",
+          "config.$": "$.config",
+          "details": {
+            "summary.$": "$.failover_results.summary",
+            "scn_data.$": "$.failover_results.scn_data",
+            "failover_steps.$": "$.failover_results.failover.steps"
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "FailEnd"
+    },
+
+    "NotifyFailoverError": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "failover",
+          "stage": "unhandled_error",
+          "config.$": "$.config",
+          "details": {
+            "error": "An unhandled error occurred during failover. Check Step Functions execution history."
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "FailEnd"
+    },
+
+    "SuccessEnd": {
+      "Type": "Succeed"
+    },
+
+    "FailEnd": {
+      "Type": "Fail",
+      "Error": "FailoverFailed",
+      "Cause": "Failover pre-checks or execution failed. Check notification email for details."
+    }
+  }
+}

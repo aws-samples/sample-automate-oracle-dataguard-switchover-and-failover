@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+
+# Virtual environment
+.venv/
+
+# CDK
+cdk.out/
+cdk.context.json
+
+# macOS
+.DS_Store
+
+# IDE / Editor
+*.code-workspace
+.vscode/
+.idea/
+
+# ASH scanner config
+.ash/

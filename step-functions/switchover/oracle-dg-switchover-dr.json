@@ -1,0 +1,220 @@
+{
+  "Comment": "Oracle Data Guard Switchover Automation - Pre-checks, Notification, Switchover",
+  "StartAt": "RunPreChecks",
+  "States": {
+
+    "RunPreChecks": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PreChecksLambdaArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status",
+        "checks.$": "$.Payload.checks",
+        "summary.$": "$.Payload.summary",
+        "operation.$": "$.Payload.operation",
+        "resolved_config.$": "$.Payload.resolved_config"
+      },
+      "ResultPath": "$.precheck_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "NotifyFailure"
+        }
+      ],
+      "Next": "EnrichConfigWithHostnames"
+    },
+
+          "EnrichConfigWithHostnames": {
+            "Type": "Pass",
+            "Parameters": {
+              "operation.$": "$.operation",
+              "config": {
+                "primary_server.$": "$.config.primary_server",
+                "standby_server.$": "$.config.standby_server",
+                "source_region.$": "$.config.source_region",
+                "target_region.$": "$.config.target_region",
+                "oracle_home.$": "$.config.oracle_home",
+                "oracle_sid.$": "$.config.oracle_sid",
+                "standby_oracle_sid.$": "$.config.standby_oracle_sid",
+                "primary_db_unique_name.$": "$.config.primary_db_unique_name",
+                "standby_db_unique_name.$": "$.config.standby_db_unique_name",
+                "oracle_config_secret_name.$": "$.config.oracle_config_secret_name",
+                "customer_name.$": "$.config.customer_name",
+                "business_unit.$": "$.config.business_unit",
+                "primary_hostname.$": "$.precheck_results.resolved_config.primary_hostname",
+                "primary_ip.$": "$.precheck_results.resolved_config.primary_ip",
+                "standby_hostname.$": "$.precheck_results.resolved_config.standby_hostname",
+                "standby_ip.$": "$.precheck_results.resolved_config.standby_ip"
+              },
+              "precheck_results.$": "$.precheck_results"
+            },
+            "Next": "EvaluatePreCheckResults"
+          },
+
+    "EvaluatePreCheckResults": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.precheck_results.status",
+          "StringEquals": "PASSED",
+          "Next": "NotifyPreCheckPassed"
+        }
+      ],
+      "Default": "NotifyPreCheckFailed"
+    },
+
+    "NotifyPreCheckPassed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_success",
+          "type": "pre_checks",
+          "config.$": "$.config",
+          "validation": {
+            "summary.$": "$.precheck_results.summary",
+            "checks.$": "$.precheck_results.checks"
+          }
+        }
+      },
+      "ResultPath": "$.precheck_notification",
+      "Next": "ExecuteSwitchover"
+    },
+
+    "NotifyPreCheckFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "pre_checks",
+          "stage": "pre_checks",
+          "config.$": "$.config",
+          "details": {
+            "summary.$": "$.precheck_results.summary",
+            "checks.$": "$.precheck_results.checks"
+          }
+        }
+      },
+      "ResultPath": "$.precheck_notification",
+      "Next": "FailEnd"
+    },
+
+    "ExecuteSwitchover": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${SwitchoverLambdaArn}",
+        "Payload": {
+          "config.$": "$.config",
+          "execution_id.$": "$$.Execution.Name"
+        }
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status",
+        "message.$": "$.Payload.message",
+        "payload.$": "$.Payload"
+      },
+      "ResultPath": "$.switchover_results",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "NotifyFailure"
+        }
+      ],
+      "TimeoutSeconds": 600,
+      "Next": "EvaluateSwitchover"
+    },
+
+    "EvaluateSwitchover": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.switchover_results.status",
+          "StringEquals": "SUCCESS",
+          "Next": "NotifySwitchoverSuccess"
+        }
+      ],
+      "Default": "NotifySwitchoverFailed"
+    },
+
+    "NotifySwitchoverSuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_success",
+          "type": "switchover",
+          "config.$": "$.config",
+          "validation": {
+            "summary.$": "$.switchover_results.message",
+            "configuration.$": "$.switchover_results.payload.configuration",
+            "old_primary_status.$": "$.switchover_results.payload.old_primary_status",
+            "new_primary_status.$": "$.switchover_results.payload.new_primary_status",
+            "mrp_status.$": "$.switchover_results.payload.mrp_status"
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "SuccessEnd"
+    },
+
+    "NotifySwitchoverFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "switchover",
+          "stage": "switchover",
+          "config.$": "$.config",
+          "details": {
+            "message.$": "$.switchover_results.message",
+            "stdout.$": "$.switchover_results.payload.stdout",
+            "stderr.$": "$.switchover_results.payload.stderr"
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "FailEnd"
+    },
+
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${NotificationLambdaArn}",
+        "Payload": {
+          "operation": "notify_failure",
+          "type": "switchover",
+          "stage": "unhandled_error",
+          "config.$": "$.config",
+          "details": {
+            "error": "An unhandled error occurred. Check Step Functions execution history for details."
+          }
+        }
+      },
+      "ResultPath": "$.final_notification",
+      "Next": "FailEnd"
+    },
+
+    "SuccessEnd": {
+      "Type": "Succeed"
+    },
+
+    "FailEnd": {
+      "Type": "Fail",
+      "Error": "ExecutionFailed",
+      "Cause": "Pre-checks or switchover failed. Check notification email for details."
+    }
+  }
+}
