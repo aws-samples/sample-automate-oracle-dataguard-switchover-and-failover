@@ -1,0 +1,49 @@
+globals:
+  cdk_action: "deploy"
+  environment: "lab"
+  region: "ap-south-1"
+  stack_name: "OracleDataGuardAutomationStack"
+  stack_module: "stacks/oracle_dg_automation_stack.py"
+  stack_class: "OracleDataGuardAutomationStack"
+
+# Business units — creates one replication table per BU
+business_units:
+  - "lab"
+
+# Customers — creates one empty Secrets Manager secret per customer
+# Naming: {bu}-secretsmanager-oracle-dg-{customer}-dr-{region_suffix}
+customers:
+  - name: "aaa"
+  - name: "bbb"
+
+# DynamoDB table name pattern (* replaced with business_unit at deploy time)
+db_replication_table_name: "*-dynamodb-oracle-dg-replication-dr-aps1"
+
+# SNS topic for DR orchestration notifications
+sns_topic_name: "*-sns-dr-orchestration-status-notifications-aps1"
+
+# Lambda settings
+lambda_timeout_seconds: 900
+lambda_memory_mb: 256
+
+stack_config:
+  # IAM role name (unified for all Oracle DG lambdas)
+  unified_role_name: "*-iam-oracle-dg-role"
+  switchover_sfn_role_name: "*-iam-oracle-dg-sfn-switchover-role"
+  failover_sfn_role_name: "*-iam-oracle-dg-sfn-failover-role"
+
+  # Lambda function names
+  prechecks_function_name: "*-lambda-oracle-dg-prechecks-dr-aps1"
+  switchover_function_name: "*-lambda-oracle-dg-switchover-dr-aps1"
+  postchecks_function_name: "*-lambda-oracle-dg-postchecks-dr-aps1"
+  failover_function_name: "*-lambda-oracle-dg-failover-dr-aps1"
+  notification_function_name: "*-lambda-oracle-dg-notification-dr-aps1"
+
+  # Step Functions state machine names
+  switchover_state_machine_name: "*-sfn-oracle-dg-switchover-dr-aps1"
+  failover_state_machine_name: "*-sfn-oracle-dg-failover-dr-aps1"
+
+  # CloudWatch log group names
+  switchover_sfn_log_group_name: "*-logs-oracle-dg-switchover-dr-aps1"
+  failover_sfn_log_group_name: "*-logs-oracle-dg-failover-dr-aps1"
+

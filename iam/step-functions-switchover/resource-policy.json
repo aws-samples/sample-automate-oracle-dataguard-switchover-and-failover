@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeLambdas",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:InvokeFunction"
+      ],
+      "Resource": [
+        "arn:aws:lambda:${Region}:${AccountId}:function:${PrechecksFunctionName}",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${PrechecksFunctionName}:*",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${SwitchoverFunctionName}",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${SwitchoverFunctionName}:*",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${PostchecksFunctionName}",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${PostchecksFunctionName}:*",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${NotificationFunctionName}",
+        "arn:aws:lambda:${Region}:${AccountId}:function:${NotificationFunctionName}:*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogDelivery",
+        "logs:GetLogDelivery",
+        "logs:UpdateLogDelivery",
+        "logs:DeleteLogDelivery",
+        "logs:ListLogDeliveries",
+        "logs:PutResourcePolicy",
+        "logs:DescribeResourcePolicies",
+        "logs:DescribeLogGroups"
+      ],
+      "Resource": [
+        "*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceAccount": "${AccountId}"
+        }
+      }
+    }
+  ]
+}
